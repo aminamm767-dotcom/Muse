@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
-import { aiConfig, AI_PAUSED_MESSAGE } from "@/lib/ai";
+import { aiConfig, AI_PAUSED_MESSAGE, AI_FREE_MESSAGE } from "@/lib/ai";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -21,6 +21,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {!ai.enabled && (
           <div role="status" className="bg-amber-100 px-4 py-2 text-center text-base font-semibold text-[#0f2040]">
             {AI_PAUSED_MESSAGE}
+          </div>
+        )}
+        {ai.enabled && ai.provider === "pollinations" && (
+          <div role="status" className="bg-blue-100 px-4 py-2 text-center text-base font-semibold text-[#0f2040]">
+            {AI_FREE_MESSAGE}
           </div>
         )}
         <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8">{children}</main>

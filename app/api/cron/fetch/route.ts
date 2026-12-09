@@ -8,8 +8,9 @@ export const maxDuration = 60;
 
 /**
  * GET /api/cron/fetch — fetch all verified RSS feeds into data/store.json.
- * Optionally runs the AI Director afterwards, but only if an AI key is set
- * (AI_PROVIDER + AI_MODEL + key). Without a key it only fetches news.
+ * Optionally runs the AI Director afterwards, but only if AI is enabled
+ * (AI_PROVIDER set — "free" needs no key; gemini/groq/anthropic/openai
+ * need AI_MODEL + their own key in .env). Without that it only fetches news.
  * No API key is ever returned in a response.
  */
 export async function GET(request: Request) {

@@ -1,12 +1,25 @@
-// AI Director — server-only. Native fetch to Anthropic or OpenAI.
+// AI Director — server-only. Native fetch to Anthropic, OpenAI, Gemini,
+// Groq, or Pollinations. No SDK dependency.
 // AI_MODEL is an opaque env pass-through: it is sent EXACTLY as set in
-// process.env.AI_MODEL. No model ID is hardcoded or invented anywhere.
-// If AI_MODEL is empty or no API key is set, callers must refuse / fall back.
+// process.env.AI_MODEL, except for Pollinations where the verified default
+// model "openai" (an alias listed by GET https://text.pollinations.ai/models
+// on 2026-12-09) is used when AI_MODEL is empty. No other model ID is
+// hardcoded or invented anywhere.
+// Pollinations (AI_PROVIDER=free or pollinations) needs NO key, but its
+// free tier is shared per IP: 100 replies/day, resets 00:00 UTC (verified
+// live 2026-12-09: the API returned HTTP 402 "Free limit reached" when the
+// shared-IP limit was exhausted, and HTTP 200 at other times). It is an
+// optional fallback, not a reliable sole provider — see README.md.
 import { readStore, writeStore } from "./store";
 import type { Article, Briefing, Idea } from "./types";
 
 export const AI_PAUSED_MESSAGE =
   "AI Director is paused — add your API key in .env to enable AI summaries.";
+
+export const AI_FREE_MESSAGE =
+  "AI Director is running on the free Pollinations provider (no key needed) — free tier: 100 replies a day per IP, shared with everyone on this network, resets 00:00 UTC. If it is busy, summaries fall back to the non-AI version.";
+
+export type AiProvider = "anthropic" | "openai" | "gemini" | "groq" | "pollinations";
 
 export function aiConfig(): {
   provider: string;
@@ -15,17 +28,29 @@ export function aiConfig(): {
   enabled: boolean;
   reason: string;
 } {
-  const provider = (process.env.AI_PROVIDER || "").trim().toLowerCase();
+  const rawProvider = (process.env.AI_PROVIDER || "").trim().toLowerCase();
+  // "free" is an alias for Pollinations, the no-key provider.
+  const provider = rawProvider === "free" ? "pollinations" : rawProvider;
   const model = (process.env.AI_MODEL || "").trim();
   const key =
     provider === "openai"
       ? (process.env.OPENAI_API_KEY || "").trim()
-      : (process.env.ANTHROPIC_API_KEY || "").trim();
+      : provider === "gemini"
+        ? (process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "").trim()
+        : provider === "groq"
+          ? (process.env.GROQ_API_KEY || "").trim()
+          : provider === "pollinations"
+            ? (process.env.POLLINATIONS_API_KEY || "").trim()
+            : (process.env.ANTHROPIC_API_KEY || "").trim();
   if (!provider) return { provider, model, key, enabled: false, reason: "AI_PROVIDER is not set." };
+  if (provider === "pollinations") {
+    // No key needed; model defaults to the verified "openai" alias.
+    return { provider, model: model || "openai", key, enabled: true, reason: "" };
+  }
   if (!model) return { provider, model, key, enabled: false, reason: "AI_MODEL is not set." };
   if (!key) return { provider, model, key, enabled: false, reason: `No API key set for provider "${provider}".` };
-  if (provider !== "anthropic" && provider !== "openai")
-    return { provider, model, key, enabled: false, reason: `Unknown AI_PROVIDER "${provider}" (use "anthropic" or "openai").` };
+  if (provider !== "anthropic" && provider !== "openai" && provider !== "gemini" && provider !== "groq")
+    return { provider, model, key, enabled: false, reason: `Unknown AI_PROVIDER "${provider}" (use "free", "pollinations", "gemini", "groq", "anthropic" or "openai").` };
   return { provider, model, key, enabled: true, reason: "" };
 }
 
@@ -34,6 +59,75 @@ function sleep(ms: number) {
 }
 
 async function callOnce(provider: string, model: string, key: string, prompt: string): Promise<string> {
+  if (provider === "pollinations") {
+    // OpenAI-compatible POST. Verified live 2026-12-09 (HTTP 200).
+    // Long prompts go in the JSON body, so there is no URL-length limit.
+    // Optional POLLINATIONS_API_KEY is sent as ?token= when set, which
+    // raises the limit above the anonymous 100 replies/day per IP.
+    const url = key
+      ? `https://text.pollinations.ai/openai?token=${encodeURIComponent(key)}`
+      : "https://text.pollinations.ai/openai";
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 2000,
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 300);
+      if (res.status === 402 || res.status === 429)
+        throw new Error(
+          `Pollinations free limit reached (HTTP ${res.status}): ${body} — the free tier allows 100 replies a day per IP and resets at 00:00 UTC. Use a Pollinations API key (POLLINATIONS_API_KEY) or switch to Gemini/Groq free tier instead.`
+        );
+      throw new Error(`Pollinations HTTP ${res.status}: ${body}`);
+    }
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || "";
+  }
+  if (provider === "gemini") {
+    // Official Gemini generateContent REST endpoint, no SDK.
+    // Model is passed through from AI_MODEL — e.g. "gemini-3.8-flash",
+    // verified "Free of charge" on the free tier at
+    // https://ai.google.dev/gemini-api/docs/pricing on 2026-12-09.
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { maxOutputTokens: 2000 },
+        }),
+        signal: AbortSignal.timeout(60000),
+      }
+    );
+    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const data = await res.json();
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    return parts.map((p: { text?: string }) => p.text || "").join("");
+  }
+  if (provider === "groq") {
+    // OpenAI-compatible chat completions endpoint, no SDK.
+    // Model is passed through from AI_MODEL — e.g. "openai/gpt-oss-120b",
+    // listed on https://console.groq.com/docs/rate-limits on 2026-12-09.
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 2000,
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) throw new Error(`Groq HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || "";
+  }
   if (provider === "anthropic") {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
