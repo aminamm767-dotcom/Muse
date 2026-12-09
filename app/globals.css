@@ -1,25 +1,27 @@
 @import "tailwindcss";
 
-:root {
-  --navy: #0f2040;
-  --blue: #2563eb;
-  --blue-dark: #1d4ed8;
-  --grey: #6b7280;
-  --orange: #f97316;
-}
+@layer base {
+  :root {
+    --navy: #0f2040;
+    --blue: #2563eb;
+    --blue-dark: #1d4ed8;
+    --grey: #6b7280;
+    --orange: #f97316;
+  }
 
-html {
-  scroll-behavior: smooth;
-}
+  html {
+    scroll-behavior: smooth;
+  }
 
-body {
-  background: #ffffff;
-  color: var(--navy);
-  font-family: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 16px;
-  line-height: 1.6;
-}
+  body {
+    background: #ffffff;
+    color: var(--navy);
+    font-family: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+  }
 
-a {
-  color: var(--blue);
+  a {
+    color: var(--blue);
+  }
 }

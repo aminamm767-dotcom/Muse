@@ -8,7 +8,9 @@ export function NewsActions({ article }: { article: Article }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
 
-  const pageUrl = typeof window !== "undefined" ? window.location.href : article.url;
+  // Share the real story URL (the original publisher link) on both server
+  // and client — using window.location.href here caused a hydration mismatch.
+  const pageUrl = article.url;
   const shareText = encodeURIComponent(article.title);
   const shareUrl = encodeURIComponent(pageUrl);
 
